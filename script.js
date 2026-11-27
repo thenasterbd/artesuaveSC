@@ -4,7 +4,9 @@ var YT_API_KEY = typeof CONFIG !== 'undefined' ? CONFIG.YT_API_KEY : '';
 
 var musicaSeleccionada = null;
 var musicaPausada      = false;
-var ytIframe           = null;   // iframe directo — no depende de la API de YouTube
+var ytPlayer           = null;
+var ytReady            = false;
+var ytApiLoading       = false;
 var colaMusica         = [];
 var colaIndex          = 0;
 var volumenActual      = 70;
@@ -19,51 +21,62 @@ function videoTerminado() {
     // el progreso corresponde a la duración del video elegido.
     return !musicaPausada && !cargandoCancion && duracionEsperada > 0 &&
         Math.abs(progresoDuracion - duracionEsperada) <= 2 &&
-        progresoActual >= duracionEsperada - 2;
+        progresoActual >= duracionEsperada - 0.5;
 }
 
-// El progreso del reproductor confirma el final del video antes de avanzar.
-window.addEventListener('message', function(e) {
-    if (e.origin !== 'https://www.youtube.com' || !ytIframe ||
-        e.source !== ytIframe.contentWindow || !e.data) return;
-    try {
-        var data = typeof e.data === 'string' ? JSON.parse(e.data) : e.data;
-        if (data.event === 'infoDelivery' && data.info) {
-            if (typeof data.info.currentTime === 'number') progresoActual = data.info.currentTime;
-            if (typeof data.info.duration === 'number') progresoDuracion = data.info.duration;
-            return;
-        }
-        if (data.event === 'onStateChange') {
-            // 0=ended, 1=playing, 2=paused, 3=buffering, 5=cued
-            if (data.info === 0 && musicaSeleccionada && videoTerminado()) {
-                siguienteCancion();
-            } else if (data.info === 2 && !musicaPausada) {
-                // Pausa no solicitada por el usuario — la TV pausó sola. Reanudar.
-                setTimeout(function() {
-                    if (!musicaPausada && !cargandoCancion) {
-                        ytCmd('playVideo');
-                        ytCmd('unMute');
-                        ytCmd('setVolume', [volumenActual]);
-                    }
-                }, 400);
+function actualizarProgreso() {
+    if (!ytReady || !ytPlayer) return;
+    progresoActual = ytPlayer.getCurrentTime() || 0;
+    progresoDuracion = ytPlayer.getDuration() || 0;
+}
+
+function comprobarFinal() {
+    actualizarProgreso();
+    if (musicaSeleccionada && videoTerminado()) siguienteCancion();
+}
+
+function crearReproductor() {
+    if (ytPlayer || !musicaSeleccionada || !window.YT || !YT.Player) return;
+    ytPlayer = new YT.Player('yt-embed', {
+        width: '100%', height: '100%', videoId: musicaSeleccionada.id,
+        playerVars: { autoplay: 1, mute: 1, playsinline: 1, controls: 1,
+            rel: 0, origin: location.origin },
+        events: {
+            onReady: function() {
+                ytReady = true;
+                if (!musicaSeleccionada) return;
+                ytPlayer.loadVideoById(musicaSeleccionada.id);
+                ytPlayer.setVolume(volumenActual);
+                ytPlayer.unMute();
+                if (musicaPausada) ytPlayer.pauseVideo();
+            },
+            onStateChange: function(event) {
+                if (event.data === YT.PlayerState.ENDED) comprobarFinal();
+                if (event.data === YT.PlayerState.PAUSED && !musicaPausada && !cargandoCancion) {
+                    setTimeout(function() {
+                        if (musicaSeleccionada && !musicaPausada && ytReady &&
+                            ytPlayer.getPlayerState() === YT.PlayerState.PAUSED) ytPlayer.playVideo();
+                    }, 400);
+                }
             }
         }
-    } catch(err) {}
-});
+    });
+}
 
 // ===================== ANTI-PAUSA PARA TVs =====================
 var watchdogInterval = null;
 var wakeLock         = null;
 
-// Cada 15s le manda "play" al iframe. Si ya está sonando, es inofensivo.
-// Si la TV pausó el video por su cuenta, lo reanuda.
+// Si la TV pausa el video por su cuenta, reanudarlo sin reiniciar uno terminado.
 function iniciarWatchdogMusica() {
     if (watchdogInterval) return;
     watchdogInterval = setInterval(function() {
         if (!musicaSeleccionada || musicaPausada || cargandoCancion) return;
-        ytCmd('playVideo');
-        ytCmd('unMute');
-        ytCmd('setVolume', [volumenActual]);
+        if (ytReady && ytPlayer.getPlayerState() === YT.PlayerState.PAUSED) {
+            ytCmd('playVideo');
+            ytCmd('unMute');
+            ytCmd('setVolume', [volumenActual]);
+        }
     }, 15000);
 }
 
@@ -85,9 +98,11 @@ function escucharVisibilidad() {
         if (document.hidden) return;
         if (musicaSeleccionada && !musicaPausada) {
             setTimeout(function() {
-                ytCmd('playVideo');
-                ytCmd('unMute');
-                ytCmd('setVolume', [volumenActual]);
+                if (ytReady && ytPlayer.getPlayerState() === YT.PlayerState.PAUSED) {
+                    ytCmd('playVideo');
+                    ytCmd('unMute');
+                    ytCmd('setVolume', [volumenActual]);
+                }
             }, 500);
         }
         if (!wakeLock) pedirWakeLock();
@@ -114,10 +129,8 @@ function programarAvance(videoId) {
                       + parseInt(match[3] || 0);
             duracionEsperada = segs;
             progresoInterval = setInterval(function() {
-                if (musicaSeleccionada && musicaSeleccionada.id === videoId && videoTerminado()) {
-                    siguienteCancion();
-                }
-            }, 1000);
+                if (musicaSeleccionada && musicaSeleccionada.id === videoId) comprobarFinal();
+            }, 500);
         })
         .catch(function() {});
 }
@@ -235,10 +248,9 @@ function seleccionarMusica(info, el) {
 
 // ===================== REPRODUCCIÓN =====================
 function ytCmd(func, args) {
-    if (!ytIframe || !ytIframe.contentWindow) return;
-    ytIframe.contentWindow.postMessage(
-        JSON.stringify({ event: 'command', func: func, args: args || [] }), 'https://www.youtube.com'
-    );
+    if (ytReady && ytPlayer && typeof ytPlayer[func] === 'function') {
+        ytPlayer[func].apply(ytPlayer, args || []);
+    }
 }
 
 function activarMusica() {
@@ -256,12 +268,12 @@ function reproducir() {
     volumenActual = parseInt(document.getElementById('music-volume-timer').value);
 
     // Crear el iframe la primera vez
-    if (!ytIframe) {
-        ytIframe = document.createElement('iframe');
-        ytIframe.setAttribute('allow', 'autoplay; encrypted-media');
-        ytIframe.title = 'Reproductor de música de YouTube';
-        ytIframe.style.cssText = 'width:100%;height:100%;border:none';
-        document.getElementById('yt-player').appendChild(ytIframe);
+    if (!ytApiLoading) {
+        ytApiLoading = true;
+        window.onYouTubeIframeAPIReady = crearReproductor;
+        var apiScript = document.createElement('script');
+        apiScript.src = 'https://www.youtube.com/iframe_api';
+        document.head.appendChild(apiScript);
         iniciarWatchdogMusica();
         pedirWakeLock();
         escucharVisibilidad();
@@ -271,19 +283,22 @@ function reproducir() {
     // autoplay=1 + mute=1 → siempre permitido en Chrome, Brave y TVs
     var videoId = musicaSeleccionada.id;
     cargandoCancion = true;
-    ytIframe.src = 'https://www.youtube.com/embed/' + videoId
-                 + '?autoplay=1&mute=1&enablejsapi=1&playsinline=1&controls=1&rel=0&origin='
-                 + encodeURIComponent(location.origin);
-    setTimeout(function() { cargandoCancion = false; }, 3000);
+    progresoActual = 0;
+    progresoDuracion = 0;
+    if (ytReady) ytPlayer.loadVideoById(videoId);
+    else if (window.YT && YT.Player) crearReproductor();
+    setTimeout(function() {
+        if (musicaSeleccionada && musicaSeleccionada.id === videoId) cargandoCancion = false;
+    }, 3000);
 
     // Consultar la duración del video para validar los eventos del reproductor.
     programarAvance(videoId);
 
     // Desmutar cuando el video ya esté corriendo
-    setTimeout(function() {
+    if (ytReady) {
         ytCmd('unMute');
         ytCmd('setVolume', [volumenActual]);
-    }, 1500);
+    }
 
     musicaPausada = false;
     document.getElementById('music-bar-thumb').src          = musicaSeleccionada.thumb;
@@ -580,7 +595,7 @@ function finalizar() {
     musicaPausada = true;
     musicaSeleccionada = null;
     playSound('alarma');
-    if (ytIframe) ytCmd('stopVideo');
+    if (ytReady) ytCmd('stopVideo');
     document.getElementById('yt-player').style.display = 'none';
     document.body.style.background = 'var(--default-bg)';
     document.getElementById('label-status').textContent    = 'COMBATES COMPLETADOS';
