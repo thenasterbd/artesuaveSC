@@ -1,5 +1,5 @@
 // ===================== CONFIGURACIÓN =====================
-// En un sitio estatico la clave es visible: limitar por dominio y por API.
+// Clave de navegador limitada al dominio del sitio y a YouTube Data API v3.
 var YT_API_KEY = typeof CONFIG !== 'undefined' ? CONFIG.YT_API_KEY : '';
 
 var musicaSeleccionada = null;
@@ -131,9 +131,7 @@ async function buscarMusica() {
     var resultados = document.getElementById('search-resultados');
 
     if (!YT_API_KEY || YT_API_KEY === 'COLOCA_TU_API_KEY_AQUI') {
-        window.open('https://www.youtube.com/results?search_query=' + encodeURIComponent(query),
-            '_blank', 'noopener,noreferrer');
-        estado.textContent = 'Busca el video en YouTube y pega su enlace aquí.';
+        estado.textContent = 'La búsqueda de música no está configurada.';
         return;
     }
 
@@ -143,9 +141,8 @@ async function buscarMusica() {
     try {
         var baseUrl = 'https://www.googleapis.com/youtube/v3/search?part=snippet&q='
                 + encodeURIComponent(query)
-                + '&maxResults=50&type=video&key=' + YT_API_KEY;
+                + '&maxResults=20&type=video&videoEmbeddable=true&key=' + YT_API_KEY;
 
-        // Primera página
         var res1  = await fetch(baseUrl);
         var data1 = await res1.json();
 
@@ -156,7 +153,7 @@ async function buscarMusica() {
 
         var todosItems = data1.items || [];
 
-        estado.textContent = todosItems.length + ' canciones en cola';
+        estado.textContent = todosItems.length + ' videos encontrados';
 
         colaMusica = todosItems
             .filter(function(i) { return i.id.kind === 'youtube#video'; })
@@ -234,33 +231,6 @@ function seleccionarMusica(info, el) {
     document.getElementById('sin-musica-msg').style.display       = 'none';
     document.getElementById('musica-sel-thumb').src               = info.thumb;
     document.getElementById('musica-sel-titulo').textContent      = info.titulo;
-}
-
-function usarEnlaceYouTube() {
-    var entrada = document.getElementById('music-url').value.trim();
-    var estado = document.getElementById('search-estado');
-    var url;
-    try { url = new URL(entrada); } catch (e) {
-        estado.textContent = 'Pega un enlace válido de YouTube.';
-        return;
-    }
-    var host = url.hostname.toLowerCase();
-    var id = '';
-    if (host === 'youtu.be') id = url.pathname.slice(1).split('/')[0];
-    else if (host === 'youtube.com' || host === 'www.youtube.com' || host === 'm.youtube.com') {
-        if (url.pathname === '/watch') id = url.searchParams.get('v') || '';
-        else if (/^\/(shorts|embed)\//.test(url.pathname)) id = url.pathname.split('/')[2];
-    }
-    if (url.protocol !== 'https:' || !/^[A-Za-z0-9_-]{11}$/.test(id)) {
-        estado.textContent = 'Usa un enlace HTTPS de video de YouTube.';
-        return;
-    }
-    var info = { id: id, tipo: 'video', titulo: 'Video de YouTube',
-        thumb: 'https://i.ytimg.com/vi/' + id + '/mqdefault.jpg' };
-    colaMusica = [info];
-    colaIndex = 0;
-    seleccionarMusica(info, null);
-    estado.textContent = 'Video seleccionado.';
 }
 
 // ===================== REPRODUCCIÓN =====================
