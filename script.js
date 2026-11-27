@@ -9,20 +9,33 @@ var colaMusica         = [];
 var colaIndex          = 0;
 var volumenActual      = 70;
 var cargandoCancion    = false;  // evita que el evento "fin de canción" se dispare al cambiar de video
-var duracionTimer      = null;   // timer de respaldo para avanzar canción
-var duracionVence      = 0;
-var duracionRestante   = 0;
+var duracionEsperada   = 0;
+var progresoActual     = 0;
+var progresoDuracion   = 0;
+var progresoInterval   = null;
 
-// Método 1: postMessage de YouTube (funciona en Chrome/Brave)
+function videoTerminado() {
+    // Un anuncio puede emitir estados del reproductor. Solo avanzar cuando
+    // el progreso corresponde a la duración del video elegido.
+    return !musicaPausada && !cargandoCancion && duracionEsperada > 0 &&
+        Math.abs(progresoDuracion - duracionEsperada) <= 2 &&
+        progresoActual >= duracionEsperada - 2;
+}
+
+// El progreso del reproductor confirma el final del video antes de avanzar.
 window.addEventListener('message', function(e) {
     if (e.origin !== 'https://www.youtube.com' || !ytIframe ||
-        e.source !== ytIframe.contentWindow || !e.data || cargandoCancion) return;
+        e.source !== ytIframe.contentWindow || !e.data) return;
     try {
         var data = typeof e.data === 'string' ? JSON.parse(e.data) : e.data;
+        if (data.event === 'infoDelivery' && data.info) {
+            if (typeof data.info.currentTime === 'number') progresoActual = data.info.currentTime;
+            if (typeof data.info.duration === 'number') progresoDuracion = data.info.duration;
+            return;
+        }
         if (data.event === 'onStateChange') {
             // 0=ended, 1=playing, 2=paused, 3=buffering, 5=cued
-            if (data.info === 0 && musicaSeleccionada) {
-                clearTimeout(duracionTimer);
+            if (data.info === 0 && musicaSeleccionada && videoTerminado()) {
                 siguienteCancion();
             } else if (data.info === 2 && !musicaPausada) {
                 // Pausa no solicitada por el usuario — la TV pausó sola. Reanudar.
@@ -81,11 +94,12 @@ function escucharVisibilidad() {
     });
 }
 
-// Método 2: obtener duración real del video y poner un timer (funciona en TVs y cualquier navegador)
+// La duración de la API sirve para distinguir el video elegido de un anuncio.
 function programarAvance(videoId) {
-    clearTimeout(duracionTimer);
-    duracionTimer = null;
-    duracionRestante = 0;
+    duracionEsperada = 0;
+    progresoActual = 0;
+    progresoDuracion = 0;
+    clearInterval(progresoInterval);
     if (!YT_API_KEY) return;
     fetch('https://www.googleapis.com/youtube/v3/videos?id=' + videoId + '&part=contentDetails&key=' + YT_API_KEY)
         .then(function(r) { return r.json(); })
@@ -98,28 +112,14 @@ function programarAvance(videoId) {
             var segs  = (parseInt(match[1] || 0) * 3600)
                       + (parseInt(match[2] || 0) * 60)
                       + parseInt(match[3] || 0);
-            duracionRestante = (segs + 2) * 1000;
-            if (!musicaPausada) reanudarAvance();
+            duracionEsperada = segs;
+            progresoInterval = setInterval(function() {
+                if (musicaSeleccionada && musicaSeleccionada.id === videoId && videoTerminado()) {
+                    siguienteCancion();
+                }
+            }, 1000);
         })
         .catch(function() {});
-}
-
-function pausarAvance() {
-    if (!duracionTimer) return;
-    duracionRestante = Math.max(0, duracionVence - Date.now());
-    clearTimeout(duracionTimer);
-    duracionTimer = null;
-}
-
-function reanudarAvance() {
-    if (duracionTimer || duracionRestante <= 0 || !musicaSeleccionada) return;
-    var videoId = musicaSeleccionada.id;
-    duracionVence = Date.now() + duracionRestante;
-    duracionTimer = setTimeout(function() {
-        duracionTimer = null;
-        duracionRestante = 0;
-        if (!musicaPausada && musicaSeleccionada && musicaSeleccionada.id === videoId) siguienteCancion();
-    }, duracionRestante);
 }
 
 // ===================== BÚSQUEDA =====================
@@ -237,7 +237,7 @@ function seleccionarMusica(info, el) {
 function ytCmd(func, args) {
     if (!ytIframe || !ytIframe.contentWindow) return;
     ytIframe.contentWindow.postMessage(
-        JSON.stringify({ event: 'command', func: func, args: args || [] }), '*'
+        JSON.stringify({ event: 'command', func: func, args: args || [] }), 'https://www.youtube.com'
     );
 }
 
@@ -259,22 +259,24 @@ function reproducir() {
     if (!ytIframe) {
         ytIframe = document.createElement('iframe');
         ytIframe.setAttribute('allow', 'autoplay; encrypted-media');
-        // Sin opacity:0 — las TVs pausan iframes "invisibles" para ahorrar recursos
-        ytIframe.style.cssText = 'position:fixed;width:4px;height:4px;border:none;bottom:0;left:0;pointer-events:none;z-index:-1';
+        ytIframe.title = 'Reproductor de música de YouTube';
+        ytIframe.style.cssText = 'width:100%;height:100%;border:none';
         document.getElementById('yt-player').appendChild(ytIframe);
         iniciarWatchdogMusica();
         pedirWakeLock();
         escucharVisibilidad();
     }
+    document.getElementById('yt-player').style.display = 'block';
 
     // autoplay=1 + mute=1 → siempre permitido en Chrome, Brave y TVs
     var videoId = musicaSeleccionada.id;
     cargandoCancion = true;
     ytIframe.src = 'https://www.youtube.com/embed/' + videoId
-                 + '?autoplay=1&mute=1&enablejsapi=1&playsinline=1&controls=0&rel=0';
+                 + '?autoplay=1&mute=1&enablejsapi=1&playsinline=1&controls=1&rel=0&origin='
+                 + encodeURIComponent(location.origin);
     setTimeout(function() { cargandoCancion = false; }, 3000);
 
-    // Programar avance automático cuando termine (funciona aunque postMessage falle)
+    // Consultar la duración del video para validar los eventos del reproductor.
     programarAvance(videoId);
 
     // Desmutar cuando el video ya esté corriendo
@@ -293,11 +295,9 @@ function toggleMusica() {
     if (musicaPausada) {
         ytCmd('playVideo');
         musicaPausada = false;
-        reanudarAvance();
         document.getElementById('btn-music-toggle').textContent = '⏸';
     } else {
         ytCmd('pauseVideo');
-        pausarAvance();
         musicaPausada = true;
         document.getElementById('btn-music-toggle').textContent = '▶';
     }
@@ -573,15 +573,15 @@ function pasarSiguienteRound() {
 
 function finalizar() {
     clearInterval(interval);
-    clearTimeout(duracionTimer);
+    clearInterval(progresoInterval);
     clearInterval(watchdogInterval);
     watchdogInterval = null;
-    duracionTimer = null;
-    duracionRestante = 0;
+    progresoInterval = null;
     musicaPausada = true;
     musicaSeleccionada = null;
     playSound('alarma');
     if (ytIframe) ytCmd('stopVideo');
+    document.getElementById('yt-player').style.display = 'none';
     document.body.style.background = 'var(--default-bg)';
     document.getElementById('label-status').textContent    = 'COMBATES COMPLETADOS';
     document.getElementById('display-time').textContent    = 'OSS';

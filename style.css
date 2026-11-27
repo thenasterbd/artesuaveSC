@@ -626,10 +626,17 @@ body {
 
 #yt-player {
     position: fixed;
-    bottom: 0;
-    left: 0;
-    width: 4px;
-    height: 4px;
-    pointer-events: none;
-    z-index: -1;
+    display: none;
+    bottom: 92px;
+    right: 16px;
+    width: 320px;
+    height: 200px;
+    z-index: 5;
+    border-radius: 12px;
+    overflow: hidden;
+    background: #000;
+}
+
+@media (max-width: 700px) {
+    #yt-player { width: 200px; height: 200px; right: 8px; bottom: 80px; }
 }
