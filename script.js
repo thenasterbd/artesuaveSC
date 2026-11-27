@@ -37,15 +37,17 @@ function comprobarFinal() {
 
 function crearReproductor() {
     if (ytPlayer || !musicaSeleccionada || !window.YT || !YT.Player) return;
+    var videoInicial = musicaSeleccionada.id;
     ytPlayer = new YT.Player('yt-embed', {
-        width: '100%', height: '100%', videoId: musicaSeleccionada.id,
+        width: '100%', height: '100%', videoId: videoInicial,
         playerVars: { autoplay: 1, mute: 1, playsinline: 1, controls: 1,
             rel: 0, origin: location.origin },
         events: {
             onReady: function() {
                 ytReady = true;
                 if (!musicaSeleccionada) return;
-                ytPlayer.loadVideoById(musicaSeleccionada.id);
+                if (musicaSeleccionada.id === videoInicial) ytPlayer.playVideo();
+                else ytPlayer.loadVideoById(musicaSeleccionada.id);
                 ytPlayer.setVolume(volumenActual);
                 ytPlayer.unMute();
                 if (musicaPausada) ytPlayer.pauseVideo();
@@ -174,8 +176,7 @@ async function buscarMusica() {
                 return {
                     id:     i.id.videoId,
                     tipo:   'video',
-                    titulo: i.snippet.title,
-                    thumb:  (i.snippet.thumbnails.medium || i.snippet.thumbnails.default).url
+                    titulo: i.snippet.title
                 };
             });
         colaIndex = 0;
@@ -194,15 +195,10 @@ function mostrarResultados(items) {
         var esPlaylist = item.id.kind === 'youtube#playlist';
         var id         = esPlaylist ? item.id.playlistId : item.id.videoId;
         var titulo     = item.snippet.title;
-        var thumb      = (item.snippet.thumbnails.medium || item.snippet.thumbnails.default).url;
         var canal      = item.snippet.channelTitle;
 
         var card = document.createElement('div');
         card.className = 'resultado-card';
-        var imagen = document.createElement('img');
-        imagen.src = thumb;
-        imagen.alt = '';
-        imagen.className = 'resultado-thumb';
         var infoEl = document.createElement('div');
         infoEl.className = 'resultado-info';
         [['resultado-tipo', esPlaylist ? '📋 PLAYLIST' : '🎵 VIDEO'],
@@ -215,13 +211,12 @@ function mostrarResultados(items) {
         var marca = document.createElement('span');
         marca.className = 'resultado-sel-mark';
         marca.textContent = '✓';
-        card.appendChild(imagen);
         card.appendChild(infoEl);
         card.appendChild(marca);
 
         card.onclick = (function(info, el) {
             return function() { seleccionarMusica(info, el); };
-        })({ id: id, tipo: esPlaylist ? 'playlist' : 'video', titulo: titulo, thumb: thumb }, card);
+        })({ id: id, tipo: esPlaylist ? 'playlist' : 'video', titulo: titulo }, card);
 
         container.appendChild(card);
     });
@@ -242,7 +237,6 @@ function seleccionarMusica(info, el) {
 
     document.getElementById('musica-seleccionada').style.display = 'flex';
     document.getElementById('sin-musica-msg').style.display       = 'none';
-    document.getElementById('musica-sel-thumb').src               = info.thumb;
     document.getElementById('musica-sel-titulo').textContent      = info.titulo;
 }
 
@@ -301,7 +295,6 @@ function reproducir() {
     }
 
     musicaPausada = false;
-    document.getElementById('music-bar-thumb').src          = musicaSeleccionada.thumb;
     document.getElementById('music-bar-titulo').textContent = musicaSeleccionada.titulo;
 }
 
