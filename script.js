@@ -7,6 +7,7 @@ var musicaPausada      = false;
 var ytPlayer           = null;
 var ytReady            = false;
 var ytApiLoading       = false;
+var entrenamientoActivo = false;
 var colaMusica         = [];
 var colaIndex          = 0;
 var volumenActual      = 70;
@@ -45,7 +46,7 @@ function crearReproductor() {
         events: {
             onReady: function() {
                 ytReady = true;
-                if (!musicaSeleccionada) return;
+                if (!entrenamientoActivo || !musicaSeleccionada) return;
                 if (musicaSeleccionada.id === videoInicial) ytPlayer.playVideo();
                 else ytPlayer.loadVideoById(musicaSeleccionada.id);
                 ytPlayer.setVolume(volumenActual);
@@ -268,10 +269,10 @@ function reproducir() {
         var apiScript = document.createElement('script');
         apiScript.src = 'https://www.youtube.com/iframe_api';
         document.head.appendChild(apiScript);
-        iniciarWatchdogMusica();
         pedirWakeLock();
         escucharVisibilidad();
     }
+    iniciarWatchdogMusica();
     document.getElementById('yt-player').style.display = 'block';
 
     // autoplay=1 + mute=1 → siempre permitido en Chrome, Brave y TVs
@@ -518,6 +519,7 @@ function prepararEntrenamiento() {
     restTimeFijo = Math.round(restVal * 60);
     roundTotal   = roundsVal;
     roundActual  = 1;
+    entrenamientoActivo = true;
 
     // Desbloquear AudioContext con el clic del usuario
     getAudioCtx();
@@ -580,6 +582,7 @@ function pasarSiguienteRound() {
 }
 
 function finalizar() {
+    entrenamientoActivo = false;
     clearInterval(interval);
     clearInterval(progresoInterval);
     clearInterval(watchdogInterval);
@@ -596,4 +599,25 @@ function finalizar() {
     document.getElementById('btn-pausa').style.display     = 'none';
     document.getElementById('btn-reiniciar').style.display = 'none';
     document.getElementById('music-bar').style.display     = 'none';
+}
+
+function salirEntrenamiento() {
+    entrenamientoActivo = false;
+    clearInterval(interval);
+    clearInterval(progresoInterval);
+    clearInterval(watchdogInterval);
+    interval = null;
+    progresoInterval = null;
+    watchdogInterval = null;
+    musicaPausada = true;
+    isPaused = false;
+    if (ytReady) ytCmd('stopVideo');
+    document.getElementById('yt-player').style.display = 'none';
+    document.getElementById('music-bar').style.display = 'none';
+    document.getElementById('panel-timer').style.display = 'none';
+    document.getElementById('panel-config').style.display = 'none';
+    document.getElementById('pantalla-inicio').style.display = 'flex';
+    document.body.style.background = 'var(--default-bg)';
+    document.getElementById('btn-pausa').textContent = 'PAUSA';
+    document.getElementById('btn-pausa').className = 'tbtn tbtn-primary';
 }
