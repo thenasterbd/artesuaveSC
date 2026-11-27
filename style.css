@@ -605,11 +605,11 @@ body {
     position: fixed;
     display: none;
     bottom: 92px;
-    right: 16px;
-    width: 320px;
+    right: 12px;
+    width: 200px;
     height: 200px;
     z-index: 5;
-    border-radius: 12px;
+    border-radius: 8px;
     overflow: hidden;
     background: #000;
 }
